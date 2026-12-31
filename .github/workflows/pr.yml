@@ -1,0 +1,78 @@
+name: 📩 PR
+
+on:
+  issue_comment:
+    types: [created]
+
+# Avoid concurrent runs of this workflow on an incoming PR, cancel previous
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+env:
+  # Base branch for the PR
+  BASE_REF: ${{ github.event.repository.default_branch }}
+  BASE_SHA: ${{ github.sha }}
+  BASE_REPO: mirror-base
+
+  # Branch of PR (maybe of a fork repo)
+  PR_HEAD_REF: refs/pull/${{ github.event.issue.number }}/head
+  PR_HEAD_REPO: mirror-pr-head
+
+  # Full ref of base branch like `refs/heads/master`, gh_sha is same as base_sha
+  GH_REF: "${{ github.ref }}"
+  GH_SHA: ${{ github.sha }}
+
+jobs:
+  lint-fmt:
+    name: Lint & fmt
+    runs-on: ubuntu-latest
+    steps:
+      - name: 🚚 Get latest code
+        uses: actions/checkout@v4
+        with:
+          # Checkout base (target) repo
+          ref: ${{ env.GH_REF }}
+
+      - name: 🥑 Install deps
+        run: |
+          npm install
+
+      - name: 🎣 Fetch PR's head
+        run: |
+          git fetch origin refs/pull/${{ github.event.issue.number }}/head:refs/remotes/origin/pr-head
+          echo "PR_HEAD_SHA=$(git rev-parse refs/remotes/origin/pr-head)" >> "$GITHUB_ENV"
+
+      # Abort if node modules are checked in
+      - name: 🚨 Check for unsafe changes
+        run: |
+          DIFF=$(git diff --name-only --diff-filter=ACMRT \
+            ${{ env.BASE_SHA }}...$PR_HEAD_SHA)
+
+          echo "::notice::DIFF(files): ${DIFF//$'\n'/ }"
+
+          if echo $DIFF | grep "node_modules"; then
+            echo "::error::Unsafe change 'node_modules' found"
+            exit 1
+          fi
+
+      - name: 🍌 Checkout PR_HEAD
+        run: |
+          git checkout $PR_HEAD_SHA
+
+      - name: 🔧 Run eslint on changed files only
+        run: |
+          DIFF=$(git diff --name-only --diff-filter=ACMRT \
+            ${{ env.BASE_SHA }}...$PR_HEAD_SHA)
+
+          npx eslint $DIFF --cache --fix
+
+      - name: 👀 Look for lint changes
+        id: lint-changes
+        run: |
+          echo changes=$( \
+            if git diff-index --quiet HEAD --; \
+            then echo "false"; \
+            else echo "true"; \
+            fi) \
+            >> $GITHUB_OUTPUT
